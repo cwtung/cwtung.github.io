@@ -1,0 +1,206 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Publications | BioCompLab</title><link rel="icon" href="images/favicon.png"><link rel="stylesheet" href="style.css"></head><body><header><a href="index.html"><strong>BioCompLab</strong></a><nav><a href="index.html">Home</a><a href="pi.html">PI</a><a href="research.html">Research</a><a href="member.html">Team</a><a href="publication.html" aria-current="page">Publications</a><a href="software.html">Software &amp; Databases</a><a href="join.html">Join Us</a></nav></header><main><h1>Research outputs</h1><section class="panel"><div id="pub-container">
+<div class="pub-controls">
+<div aria-label="Output type" class="pub-tabs" role="group">
+<button aria-pressed="true" data-category="journal" type="button">Publication</button>
+<button aria-pressed="false" data-category="conference" type="button">Presentation</button>
+</div>
+<label for="pub-member">Member</label>
+<select id="pub-member"></select>
+</div>
+<div id="pub-status" role="status">Loading records...</div>
+<div id="pub-content"></div>
+</div>
+<script>
+(async () => {
+"use strict";
+const MEMBERS = await fetch("members.json").then(r => { if (!r.ok) throw Error(r.status); return r.json(); });
+const root = document.getElementById("pub-container");
+const member = root.querySelector("#pub-member");
+const status = root.querySelector("#pub-status");
+const content = root.querySelector("#pub-content");
+const tabs = [...root.querySelectorAll("[data-category]")];
+let records = null;
+let category = "journal";
+let selected = "";
+const escapeHtml = s => String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const CONFIG = {
+  bibUrl: 'https://raw.githubusercontent.com/cwtung/bib/refs/heads/main/cwtung.bib'
+};
+function cleanValue(s) {
+  return s ? s.replace(/[{}]/g, '').replace(/\\&/g, '&').replace(/\\%/g, '%').replace(/\s+/g, ' ').trim() : '';
+}
+function parsePerson(nameStr) {
+  let s = nameStr.trim().replace(/\.$/, '');
+  if (!s) return null;
+  if (/[\u4e00-\u9fa5]/.test(s) && !s.includes(',')) return { last: s.toLowerCase(), initials: '', formatted: s };
+  let last = '', firstParts = [];
+  if (s.includes(',')) {
+    const p = s.split(',');
+    last = p[0].trim();
+    firstParts = p.slice(1).join(' ').trim().split(/[\s\-]+/).filter(Boolean);
+  } else {
+    const p = s.split(/\s+/).filter(Boolean);
+    if (p.length === 1) return { last: p[0].toLowerCase(), initials: '', formatted: p[0] };
+    last = p[p.length - 1];
+    firstParts = p.slice(0, -1).join(' ').split(/[\s\-]+/).filter(Boolean);
+  }
+  const initials = firstParts.map(x => x.includes('.') ? x.split('.').filter(Boolean).map(y => y[0].toUpperCase() + '.').join('') : x[0].toUpperCase() + '.').join('');
+  return { last: last.toLowerCase(), initials: initials.toLowerCase(), formatted: initials ? `${initials} ${last}` : last };
+}
+function hasTargetAuthor(authorStr, target) {
+  if (!target) return true;
+  if (!authorStr) return false;
+  const t = target.trim().toLowerCase();
+  return authorStr.split(/\s+and\s+/i).map(a => a.trim()).filter(Boolean).some(raw => {
+    const p = parsePerson(raw);
+    return p && p.formatted.toLowerCase() === t;
+  });
+}
+function formatAuthors(authorStr, noteStr) {
+  if (!authorStr) return '';
+  const corrList = noteStr ? noteStr.split(/\s+and\s+/i).map(parsePerson).filter(Boolean) : [];
+  const target = selected.toLowerCase();
+  const list = authorStr.split(/\s+and\s+/i).map(a => a.trim()).filter(Boolean).map(raw => {
+    const p = parsePerson(raw);
+    if (!p) return escapeHtml(raw);
+    let txt = escapeHtml(p.formatted);
+    if (corrList.some(c => c.last === p.last && (!c.initials || !p.initials || c.initials === p.initials))) txt += '*';
+    if (target && p.formatted.toLowerCase() === target) txt = `<strong>${txt}</strong>`;
+    return txt;
+  });
+  return list.length <= 1 ? (list[0] || '') : list.length === 2 ? `${list[0]} and ${list[1]}` : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
+}
+function parseBibtex(text) {
+  text = text.replace(/^%.*$/gm, '');
+  const entries = [];
+  let i = 0, len = text.length;
+  while (i < len) {
+    const at = text.indexOf('@', i);
+    if (at === -1) break;
+    const br = text.indexOf('{', at);
+    if (br === -1) break;
+    const type = text.slice(at + 1, br).trim().toLowerCase();
+    let d = 1, j = br + 1;
+    while (j < len && d > 0) { if (text[j] === '{') d++; else if (text[j] === '}') d--; j++; }
+    const body = text.slice(br + 1, j - 1);
+    i = j;
+    if (['comment', 'string', 'preamble'].includes(type)) continue;
+    const comma = body.indexOf(',');
+    if (comma === -1) continue;
+    const fields = { _type: type };
+    const fStr = body.slice(comma + 1);
+    let k = 0, fLen = fStr.length;
+    while (k < fLen) {
+      const eq = fStr.indexOf('=', k);
+      if (eq === -1) break;
+      const fn = fStr.slice(k, eq).trim().replace(/^,+/, '').trim().toLowerCase();
+      k = eq + 1;
+      while (k < fLen && /\s/.test(fStr[k])) k++;
+      let val = '';
+      if (fStr[k] === '{') {
+        let fd = 1, m = k + 1;
+        while (m < fLen && fd > 0) { if (fStr[m] === '{') fd++; else if (fStr[m] === '}') fd--; m++; }
+        val = fStr.slice(k + 1, m - 1); k = m;
+      } else if (fStr[k] === '"') {
+        let m = k + 1;
+        while (m < fLen && fStr[m] !== '"') { if (fStr[m] === '\\') m++; m++; }
+        val = fStr.slice(k + 1, m); k = m + 1;
+      } else {
+        const nc = fStr.indexOf(',', k);
+        val = nc === -1 ? fStr.slice(k) : fStr.slice(k, nc);
+        k = nc === -1 ? fLen : nc + 1;
+      }
+      if (fn) fields[fn] = cleanValue(val);
+    }
+    entries.push(fields);
+  }
+  return entries;
+}
+function formatEntry(item, idx) {
+  const authors = formatAuthors(item.author, item.note);
+  const year = item.year ? ` (${escapeHtml(item.year)}) ` : ' ';
+  const cleanDoi = item.doi ? item.doi.replace(/^https?:\/\/(dx\.)?doi\.org\//i, '').replace(/^doi\.org\//i, '') : '';
+  const link = cleanDoi ? `https://doi.org/${cleanDoi}` : (item.url || '');
+  const safeLink = /^https?:\/\//i.test(link) ? escapeHtml(link) : "";
+  const titleHtml = safeLink ? `<a href="${safeLink}" target="_blank" rel="noopener" class="pub-title-link">${escapeHtml(item.title)}</a>` : escapeHtml(item.title);
+  let det = [];
+  if (item._type === 'article') {
+    if (item.journal) det.push(`<em>${escapeHtml(item.journal)}</em>`);
+    if (item.volume) det.push(item.number ? `${escapeHtml(item.volume)}(${escapeHtml(item.number)})` : escapeHtml(item.volume));
+    if (item.pages) det.push(escapeHtml(item.pages));
+  } else if (item._type === 'incollection' || item._type === 'inproceedings') {
+    if (item.booktitle) {
+      let bp = item._type === 'incollection' ? `Chapter in <em>${escapeHtml(item.booktitle)}</em>` : `<em>${escapeHtml(item.booktitle)}</em>`;
+      if (item.editor) bp += ` (${escapeHtml(item.editor.split(/\s+and\s+/i).map(e => e.trim()).filter(Boolean).join(', '))}, eds.)`;
+      det.push(bp);
+    }
+    if (item.publisher) det.push(escapeHtml(item.publisher));
+    if (item.pages) det.push(escapeHtml(item.pages));
+  } else if (item._type === 'conference' || item._type === 'other') {
+    if (item.booktitle) det.push(`<em>${escapeHtml(item.booktitle)}</em>`);
+  }
+  const venue = det.length ? `, ${det.join(', ')}.` : '.';
+  const note = item.comment ? ` <span class="pub-note">${escapeHtml(item.comment)}</span>` : '';
+  return `<div class="pub-item"><span class="pub-num">${idx + 1}.</span> ${authors}${year}${titleHtml}${venue}${note}</div>`;
+}
+// Member names are matched by initials and surname, or Chinese name.
+const groups = new Map();
+MEMBERS.forEach(([group, name, chinese], index) => {
+  if (!groups.has(group)) {
+    const optgroup = document.createElement('optgroup');
+    optgroup.label = group;
+    member.append(optgroup);
+    groups.set(group, optgroup);
+  }
+  const option = new Option(`${name} (${chinese})`, String(index));
+  groups.get(group).append(option);
+});
+member.value = String(MEMBERS.findIndex(person => person[1] === (new URLSearchParams(location.search).get("member") || "Chun-Wei Tung")));
+function render() {
+  if (!records) return;
+  const person = MEMBERS[Number(member.value)] || MEMBERS[0];
+  selected = parsePerson(person[1]).formatted;
+  const types = category === 'journal' ? ['article', 'incollection', 'inproceedings'] : ['conference', 'other'];
+  const items = records.filter(e => types.includes(e._type) && (hasTargetAuthor(e.author, selected) || hasTargetAuthor(e.author, person[2])));
+  status.textContent = `${items.length} record${items.length === 1 ? '' : 's'}`;
+  content.innerHTML = `<h3 class="pub-section-title">${category === 'journal' ? 'Scientific Publications' : 'Conference Presentations'}</h3>` + (items.length ? items.map(formatEntry).join('') : '<p>No matching records found in the bibliography.</p>');
+}
+member.addEventListener('change', render);
+tabs.forEach(tab => tab.addEventListener('click', () => {
+  category = tab.dataset.category;
+  tabs.forEach(t => t.setAttribute('aria-pressed', String(t === tab)));
+  render();
+}));
+async function loadBibliography() {
+  const response = await fetch(CONFIG.bibUrl, { credentials: 'omit' });
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  const text = await response.text();
+  if (!parseBibtex(text).length) throw new Error('Invalid BibTeX');
+  return text;
+}
+loadBibliography()
+  .then(txt => {
+    records = parseBibtex(txt).sort((a, b) => (parseInt(b.year) || 0) - (parseInt(a.year) || 0));
+    render();
+  })
+  .catch(err => { status.textContent = 'Unable to load bibliography: ' + err.message; });
+})();
+</script>
+<style>
+#pub-container { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; font-size: 14.5px; line-height: 1.65; color: #202124; }
+.pub-section-title { font-size: 18px; font-weight: 600; color: #1a73e8; border-bottom: 2px solid #e8eaed; padding-bottom: 6px; margin: 24px 0 14px; }
+.pub-section-title:first-child { margin-top: 4px; }
+.pub-item { margin-bottom: 12px; padding-left: 2em; text-indent: -2em; }
+.pub-num { display: inline-block; min-width: 1.8em; text-indent: 0; font-weight: 500; color: #5f6368; }
+.pub-title-link { color: #1558d6; text-decoration: none; }
+.pub-title-link:hover { text-decoration: underline; }
+.pub-note { color: #d93025; font-weight: 500; }
+#pub-container .pub-controls { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin: 0 0 16px; }
+#pub-container .pub-tabs { display:flex; gap:4px; }
+#pub-container button, #pub-container select { font:inherit; padding:8px 12px; border:1px solid #cbd5e1; border-radius:5px; background:white; color:#202124; }
+#pub-container button { cursor:pointer; }
+#pub-container button[aria-pressed="true"] { background:#1558d6; color:white; border-color:#1558d6; }
+#pub-container select { max-width:100%; }
+#pub-status { color:#5f6368; margin-bottom:10px; }
+</style>
+</section></main><footer>BioCompLab · National Health Research Institutes, Taiwan<br>Chun-Wei Tung, Ph.D. · <a href="mailto:cwtung@nhri.edu.tw">cwtung@nhri.edu.tw</a><br>+886-37-206-166 ext. 35771 · 35 Keyan Road, Zhunan, Miaoli, Taiwan</footer></body></html>
