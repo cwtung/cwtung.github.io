@@ -3,6 +3,7 @@
 <div aria-label="Output type" class="pub-tabs" role="group">
 <button aria-pressed="true" data-category="journal" type="button">Publication</button>
 <button aria-pressed="false" data-category="conference" type="button">Presentation</button>
+<button aria-pressed="false" data-category="other" type="button">Other Publications</button>
 </div>
 <label for="pub-member">Member</label>
 <select id="pub-member"></select>
@@ -22,6 +23,7 @@ const tabs = [...root.querySelectorAll("[data-category]")];
 let records = null;
 let category = "journal";
 let selected = "";
+let selectedChinese = "";
 const escapeHtml = s => String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const CONFIG = {
   bibUrl: 'cwtung.bib'
@@ -65,9 +67,10 @@ function formatAuthors(authorStr, noteStr) {
     if (!p) return escapeHtml(raw);
     let txt = escapeHtml(p.formatted);
     if (corrList.some(c => c.last === p.last && (!c.initials || !p.initials || c.initials === p.initials))) txt += '*';
-    if (target && p.formatted.toLowerCase() === target) txt = `<strong>${txt}</strong>`;
+    if ((target && p.formatted.toLowerCase() === target) || (selectedChinese && p.formatted === selectedChinese)) txt = `<strong>${txt}</strong>`;
     return txt;
   });
+  if (category === 'other' && authorStr.split(/\s+and\s+/i).every(a => /^[\u4e00-\u9fff]+$/.test(a.trim()))) return list.join('、');
   return list.length <= 1 ? (list[0] || '') : list.length === 2 ? `${list[0]} and ${list[1]}` : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
 }
 function parseBibtex(text) {
@@ -128,6 +131,11 @@ function formatEntry(item, idx) {
     if (item.journal) det.push(`<em>${escapeHtml(item.journal)}</em>`);
     if (item.volume) det.push(item.number ? `${escapeHtml(item.volume)}(${escapeHtml(item.number)})` : escapeHtml(item.volume));
     if (item.pages) det.push(escapeHtml(item.pages));
+    if (isOtherPublication(item) && item.date) {
+      const dateMatch = item.date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      const months = ['Jan.', 'Feb.', 'Mar.', 'Apr.', 'May', 'Jun.', 'Jul.', 'Aug.', 'Sep.', 'Oct.', 'Nov.', 'Dec.'];
+      det.push(escapeHtml(dateMatch && months[Number(dateMatch[2]) - 1] ? `${months[Number(dateMatch[2]) - 1]} ${Number(dateMatch[3])}` : item.date));
+    }
   } else if (item._type === 'incollection' || item._type === 'inproceedings') {
     if (item.booktitle) {
       let bp = item._type === 'incollection' ? `Chapter in <em>${escapeHtml(item.booktitle)}</em>` : `<em>${escapeHtml(item.booktitle)}</em>`;
@@ -156,14 +164,18 @@ MEMBERS.forEach(([group, name, chinese], index) => {
   groups.get(group).append(option);
 });
 member.value = String(MEMBERS.findIndex(person => person[1] === (new URLSearchParams(location.search).get("member") || "Chun-Wei Tung")));
+function isOtherPublication(item) {
+  return (item.category || '').trim().toLowerCase() === 'other';
+}
 function render() {
   if (!records) return;
   const person = MEMBERS[Number(member.value)] || MEMBERS[0];
   selected = parsePerson(person[1]).formatted;
+  selectedChinese = person[2] || '';
   const types = category === 'journal' ? ['article', 'incollection', 'inproceedings'] : ['conference', 'other'];
-  const items = records.filter(e => types.includes(e._type) && (hasTargetAuthor(e.author, selected) || hasTargetAuthor(e.author, person[2])));
+  const items = records.filter(e => (category === 'other' ? isOtherPublication(e) : !isOtherPublication(e) && types.includes(e._type)) && (hasTargetAuthor(e.author, selected) || (selectedChinese && hasTargetAuthor(e.author, selectedChinese))));
   status.textContent = `${items.length} record${items.length === 1 ? '' : 's'}`;
-  content.innerHTML = `<h3 class="pub-section-title">${category === 'journal' ? 'Scientific Publications' : 'Conference Presentations'}</h3>` + (items.length ? items.map(formatEntry).join('') : '<p>No matching records found in the bibliography.</p>');
+  content.innerHTML = `<h3 class="pub-section-title">${category === 'journal' ? 'Scientific Publications' : category === 'conference' ? 'Conference Presentations' : 'Other Publications'}</h3>` + (items.length ? items.map(formatEntry).join('') : '<p>No matching records found in the bibliography.</p>');
 }
 member.addEventListener('change', render);
 tabs.forEach(tab => tab.addEventListener('click', () => {
@@ -196,7 +208,7 @@ loadBibliography()
 .pub-title-link:hover { text-decoration: underline; }
 .pub-note { color: #d93025; font-weight: 500; }
 #pub-container .pub-controls { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin: 0 0 16px; }
-#pub-container .pub-tabs { display:flex; gap:4px; }
+#pub-container .pub-tabs { display:flex; flex-wrap:wrap; gap:4px; }
 #pub-container button, #pub-container select { font:inherit; padding:8px 12px; border:1px solid #cbd5e1; border-radius:5px; background:white; color:#202124; }
 #pub-container button { cursor:pointer; }
 #pub-container button[aria-pressed="true"] { background:#1558d6; color:white; border-color:#1558d6; }
